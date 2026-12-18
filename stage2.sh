@@ -2,19 +2,20 @@
 # ==============================================================================
 #  VPS CLEAN REINSTALLER - FASE 2 (Ejecución desatendida en RAM / Alpine Linux)
 # ------------------------------------------------------------------------------
-#  Créditos y Comunidad:
-#   - Grupo de Telegram : https://t.me/vpsgratis2026
-#   - Donaciones PayPal : golbert92serviciosgenerales@gmail.com
+#  Repositorio GitHub : https://github.com/golbert19/formateo-vps
+#  Grupo de Telegram  : https://t.me/vpsgratis2026
+#  Donaciones PayPal  : golbert92serviciosgenerales@gmail.com
 # ==============================================================================
 
 set -eu
 
-# Redirigir salida a consola (visible en VNC del proveedor VPS) y log en RAM
+# Redirigir salida a consola (visible en VNC del proveedor VPS)
 exec > /dev/console 2>&1
 
 echo ""
 echo "================================================================"
 echo "  VPS CLEAN REINSTALLER - FASE 2 INICIADA EN MEMORIA RAM        "
+echo "  GitHub  : https://github.com/golbert19/formateo-vps           "
 echo "  Telegram: https://t.me/vpsgratis2026                          "
 echo "  PayPal  : golbert92serviciosgenerales@gmail.com               "
 echo "================================================================"
@@ -23,16 +24,15 @@ echo ""
 # Cargar variables de la Fase 1
 . /etc/reinstall.env
 
-# Esperar unos segundos a que la red esté lista
+# Esperar unos segundos a que la red esté operativa
 sleep 5
 
-# Asegurar DNS
 cat > /etc/resolv.conf <<EOF
 nameserver 1.1.1.1
 nameserver 8.8.8.8
 EOF
 
-# Habilitar repositorio community para cloud-utils-growpart / qemu-img
+# Habilitar repositorio community para cloud-utils-growpart y qemu-img
 ALPINE_REPO_BASE=$(awk 'NR==1{print $1}' /etc/apk/repositories | sed 's|/main$||')
 if [ -n "$ALPINE_REPO_BASE" ]; then
   echo "${ALPINE_REPO_BASE}/community" >> /etc/apk/repositories
@@ -49,7 +49,7 @@ if [ "$IMG_FORMAT" = "qcow2" ]; then
   qemu-img convert -f qcow2 -O raw /tmp/os.img "$ROOT_DISK"
   rm -f /tmp/os.img
 else
-  # Imágenes RAW (Debian): escritura directa sin consumir espacio extra en RAM
+  # Imágenes RAW (Debian): escritura directa al disco
   curl -fL --retry 3 "$IMG_URL" | dd of="$ROOT_DISK" bs=4M conv=fsync
 fi
 
@@ -95,7 +95,6 @@ PasswordAuthentication yes
 KbdInteractiveAuthentication yes
 EOF
 
-# Asegurar que sshd_config principal tampoco bloquee root ni contraseñas
 if [ -f /mnt/newos/etc/ssh/sshd_config ]; then
   sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /mnt/newos/etc/ssh/sshd_config
   sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /mnt/newos/etc/ssh/sshd_config
@@ -136,27 +135,25 @@ EOF
   fi
   chmod 600 /mnt/newos/etc/netplan/01-netcfg.yaml
 else
-  # Debian: usar nombres clásicos eth0 para compatibilidad universal entre proveedores
-  if [ -f /mnt/newos/etc/default/grub ]; then
-    sed -i 's/GRUB_CMDLINE_LINUX="\(.*\)"/GRUB_CMDLINE_LINUX="\1 net.ifnames=0 biosdevname=0"/' /mnt/newos/etc/default/grub
-    # Actualizar grub.cfg directamente si es posible sin chroot completo
-    if [ -f /mnt/newos/boot/grub/grub.cfg ]; then
-      sed -i 's/linux\t/linux\t/g' /mnt/newos/boot/grub/grub.cfg
-    fi
-  fi
-
+  # Debian: configurar tanto systemd-networkd (universal e*) como /etc/network/interfaces
   mkdir -p /mnt/newos/etc/network /mnt/newos/etc/systemd/network
-  if [ "$USE_DHCP" = "yes" ]; then
-    cat > /mnt/newos/etc/network/interfaces <<EOF
-auto lo
-iface lo inet loopback
+  IFACES="eth0 ens3 enp1s0 ens18"
+  case " $IFACES " in
+    *" ${NET_IFACE} "*) ;;
+    *) IFACES="${NET_IFACE} ${IFACES}" ;;
+  esac
 
-allow-hotplug eth0 ens3 enp1s0 ens18
-iface eth0 inet dhcp
-iface ens3 inet dhcp
-iface enp1s0 inet dhcp
-iface ens18 inet dhcp
-EOF
+  if [ "$USE_DHCP" = "yes" ]; then
+    {
+      echo "auto lo"
+      echo "iface lo inet loopback"
+      echo ""
+      echo "allow-hotplug ${IFACES}"
+      for iface in $IFACES; do
+        echo "iface ${iface} inet dhcp"
+      done
+    } > /mnt/newos/etc/network/interfaces
+
     cat > /mnt/newos/etc/systemd/network/10-vps.network <<EOF
 [Match]
 Name=e*
@@ -167,16 +164,20 @@ DNS=1.1.1.1
 DNS=8.8.8.8
 EOF
   else
-    cat > /mnt/newos/etc/network/interfaces <<EOF
-auto lo
-iface lo inet loopback
+    {
+      echo "auto lo"
+      echo "iface lo inet loopback"
+      echo ""
+      echo "allow-hotplug ${IFACES}"
+      for iface in $IFACES; do
+        echo "iface ${iface} inet static"
+        echo "    address ${IP_CIDR}"
+        echo "    gateway ${GATEWAY}"
+        echo "    dns-nameservers 1.1.1.1 8.8.8.8"
+        echo ""
+      done
+    } > /mnt/newos/etc/network/interfaces
 
-allow-hotplug eth0 ens3 enp1s0 ens18
-iface eth0 inet static
-    address ${IP_CIDR}
-    gateway ${GATEWAY}
-    dns-nameservers 1.1.1.1 8.8.8.8
-EOF
     cat > /mnt/newos/etc/systemd/network/10-vps.network <<EOF
 [Match]
 Name=e*
@@ -188,20 +189,22 @@ DNS=1.1.1.1
 DNS=8.8.8.8
 EOF
   fi
+
   cat > /mnt/newos/etc/resolv.conf <<EOF
 nameserver 1.1.1.1
 nameserver 8.8.8.8
 EOF
 fi
 
-# Mensaje de bienvenida (MOTD) con créditos en el sistema recién instalado
+# Mensaje de bienvenida (MOTD) con créditos
 cat > /mnt/newos/etc/motd <<EOF
 
 ================================================================
   VPS reinstalado limpiamente con: ${OS_LABEL}
 ----------------------------------------------------------------
-  Grupo de Telegram : ${TELEGRAM_GROUP}
-  Donaciones PayPal : ${PAYPAL_EMAIL}
+  Repositorio GitHub : ${GITHUB_REPO}
+  Grupo de Telegram  : ${TELEGRAM_GROUP}
+  Donaciones PayPal  : ${PAYPAL_EMAIL}
 ================================================================
 
 EOF

@@ -3,22 +3,19 @@
 #  VPS CLEAN REINSTALLER (Ubuntu 26.04 / 24.04 / 22.04 & Debian 13 / 12)
 #  Formateo limpio desde RAM usando Alpine Linux + Cloud Images oficiales
 # ------------------------------------------------------------------------------
-#  Créditos y Comunidad:
-#   - Grupo de Telegram : https://t.me/vpsgratis2026
-#   - Donaciones PayPal : golbert92serviciosgenerales@gmail.com
+#  Repositorio GitHub : https://github.com/golbert19/formateo-vps
+#  Grupo de Telegram  : https://t.me/vpsgratis2026
+#  Donaciones PayPal  : golbert92serviciosgenerales@gmail.com
 # ==============================================================================
 
 set -euo pipefail
 
-# === CONFIGURACIÓN PERSONALIZABLE ===
-# Cambia TU_USUARIO y TU_REPO por tu usuario y repositorio de GitHub
-GITHUB_RAW="https://raw.githubusercontent.com/TU_USUARIO/vps-reinstaller/main"
+# === CONFIGURACIÓN DEL REPOSITORIO ===
+GITHUB_REPO="https://github.com/golbert19/formateo-vps"
+GITHUB_RAW="https://raw.githubusercontent.com/golbert19/formateo-vps/main"
 
 # Contraseña root por defecto si el usuario presiona Enter sin escribir una nueva
 DEFAULT_ROOT_PASS="VpsGratis2026!"
-
-# Versión de Alpine Linux usada para el entorno temporal en RAM
-ALPINE_VER="3.25"
 
 # Créditos
 PAYPAL_EMAIL="golbert92serviciosgenerales@gmail.com"
@@ -65,7 +62,7 @@ esac
 # Instalar dependencias mínimas si faltan
 for cmd in curl cpio tar lsblk findmnt ip; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
-    echo -e "${YELLOW}Instalando dependencia faltante: $cmd...${NC}"
+    echo -e "${YELLOW}Instalando dependencias necesarias...${NC}"
     if command -v apt-get >/dev/null 2>&1; then
       apt-get update -qq && apt-get install -y -qq curl cpio tar util-linux iproute2
       break
@@ -98,6 +95,17 @@ cidr_to_netmask() {
   echo "$mask"
 }
 
+# Detectar la versión más reciente disponible de Alpine Linux netboot
+detect_alpine_version() {
+  for ver in 3.25 3.24 3.23 3.22 3.21; do
+    if curl -fsSLI "https://dl-cdn.alpinelinux.org/alpine/v${ver}/releases/${ALPINE_ARCH}/netboot/vmlinuz-lts" >/dev/null 2>&1; then
+      echo "$ver"
+      return 0
+    fi
+  done
+  return 1
+}
+
 # === BANNER Y MENÚ ===
 clear
 echo -e "${CYAN}${BOLD}"
@@ -106,6 +114,7 @@ echo "           REINSTALADOR LIMPIO DE VPS (KVM / CLOUD)             "
 echo "================================================================"
 echo -e "${NC}${GREEN}  Telegram Grupo    :${NC} ${TELEGRAM_GROUP}"
 echo -e "${YELLOW}  Donaciones PayPal :${NC} ${PAYPAL_EMAIL}"
+echo -e "${BLUE}  GitHub            :${NC} ${GITHUB_REPO}"
 echo -e "${CYAN}================================================================${NC}"
 echo -e "  Arquitectura detectada: ${BOLD}${IMG_ARCH}${NC}"
 echo ""
@@ -121,24 +130,28 @@ echo -e "   ${RED}0)${NC} Salir"
 echo -e "${CYAN}================================================================${NC}"
 read -rp "Elige una opción [0-5]: " OS_CHOICE
 
+IMG_URL_FALLBACK=""
 case "$OS_CHOICE" in
   1)
     OS_NAME="ubuntu"
     OS_LABEL="Ubuntu 26.04 LTS (Resolute Raccoon)"
     IMG_FORMAT="qcow2"
     IMG_URL="https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-${IMG_ARCH}.img"
+    IMG_URL_FALLBACK="https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-${IMG_ARCH}.img"
     ;;
   2)
     OS_NAME="ubuntu"
     OS_LABEL="Ubuntu 24.04 LTS (Noble Numbat)"
     IMG_FORMAT="qcow2"
     IMG_URL="https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-${IMG_ARCH}.img"
+    IMG_URL_FALLBACK="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-${IMG_ARCH}.img"
     ;;
   3)
     OS_NAME="ubuntu"
     OS_LABEL="Ubuntu 22.04 LTS (Jammy Jellyfish)"
     IMG_FORMAT="qcow2"
     IMG_URL="https://cloud-images.ubuntu.com/releases/22.04/release/ubuntu-22.04-server-cloudimg-${IMG_ARCH}.img"
+    IMG_URL_FALLBACK="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-${IMG_ARCH}.img"
     ;;
   4)
     OS_NAME="debian"
@@ -196,8 +209,7 @@ if [[ -z "$ROOT_PKNAME" ]]; then
 fi
 ROOT_DISK="/dev/${ROOT_PKNAME}"
 
-# Determinar parámetro IP para el kernel de Alpine
-# Si es /32 (red enrutada tipo OVH/Cloud especial), usar DHCP; de lo contrario IP estática
+# Parámetro IP para el kernel de Alpine
 if [[ "$IP_PREFIX" == "32" ]]; then
   ALPINE_IP_PARAM="ip=dhcp"
   USE_DHCP="yes"
@@ -224,15 +236,25 @@ if [[ "$CONFIRM" != "SI" ]]; then
   exit 0
 fi
 
-# === VERIFICAR QUE LA IMAGEN REMOTA EXISTE ANTES DE REINICIAR ===
+# === VERIFICAR DISPONIBILIDAD DE LA IMAGEN REMOTA ===
 echo -e "${YELLOW}[1/4] Verificando disponibilidad de la imagen oficial...${NC}"
-if ! curl -fsSLI "$IMG_URL" >/dev/null; then
-  echo -e "${RED}[ERROR] No se pudo acceder a la imagen: $IMG_URL${NC}"
-  echo "Verifica tu conexión a internet o intenta con otra versión."
-  exit 1
+if ! curl -fsSLI "$IMG_URL" >/dev/null 2>&1; then
+  if [[ -n "$IMG_URL_FALLBACK" ]] && curl -fsSLI "$IMG_URL_FALLBACK" >/dev/null 2>&1; then
+    IMG_URL="$IMG_URL_FALLBACK"
+    echo -e "${YELLOW}Usando espejo oficial alternativo: ${IMG_URL}${NC}"
+  else
+    echo -e "${RED}[ERROR] No se pudo acceder a la imagen oficial: $IMG_URL${NC}"
+    echo "Verifica tu conexión a internet o prueba otra versión."
+    exit 1
+  fi
 fi
 
-# === DESCARGAR ALPINE LINUX NETBOOT EN /boot/reinstall ===
+# === DETECTAR Y DESCARGAR ALPINE LINUX NETBOOT ===
+ALPINE_VER=$(detect_alpine_version) || {
+  echo -e "${RED}[ERROR] No se pudo contactar con el repositorio de Alpine Linux.${NC}"
+  exit 1
+}
+
 WORK_DIR="/boot/reinstall"
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR"
@@ -249,17 +271,13 @@ CPIO_TMP=$(mktemp -d)
 trap 'rm -rf "$OVL_TMP" "$CPIO_TMP"' EXIT
 
 mkdir -p "$OVL_TMP/etc/local.d" "$OVL_TMP/etc/runlevels/default"
-
-# Archivo bandera para que Alpine mantenga sus servicios de arranque predeterminados
 touch "$OVL_TMP/etc/.default_boot_services"
 
-# DNS para la fase en RAM
 cat > "$OVL_TMP/etc/resolv.conf" <<EOF
 nameserver 1.1.1.1
 nameserver 8.8.8.8
 EOF
 
-# Guardar variables escapando comillas simples en la contraseña
 ESCAPED_PASS=$(printf '%s' "$NEW_ROOT_PASS" | sed "s/'/'\\\\''/g")
 cat > "$OVL_TMP/etc/reinstall.env" <<EOF
 OS_NAME="${OS_NAME}"
@@ -268,16 +286,18 @@ IMG_FORMAT="${IMG_FORMAT}"
 IMG_URL="${IMG_URL}"
 NEW_ROOT_PASS='${ESCAPED_PASS}'
 ROOT_DISK="${ROOT_DISK}"
+NET_IFACE="${NET_IFACE}"
 IP_CIDR="${IP_CIDR}"
 IP_ADDR="${IP_ADDR}"
 NETMASK="${NETMASK}"
 GATEWAY="${GATEWAY}"
 USE_DHCP="${USE_DHCP}"
+GITHUB_REPO="${GITHUB_REPO}"
 PAYPAL_EMAIL="${PAYPAL_EMAIL}"
 TELEGRAM_GROUP="${TELEGRAM_GROUP}"
 EOF
 
-# Obtener stage2.sh (usa copia local si existe junto a reinstall.sh; si no, descarga de GitHub)
+# Obtener stage2.sh (local si existe junto a reinstall.sh; si no, desde GitHub)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd || echo "")"
 if [[ -n "$SCRIPT_DIR" && -f "${SCRIPT_DIR}/stage2.sh" ]]; then
   cp "${SCRIPT_DIR}/stage2.sh" "$OVL_TMP/etc/local.d/reinstall.start"
@@ -286,10 +306,8 @@ else
 fi
 chmod +x "$OVL_TMP/etc/local.d/reinstall.start"
 
-# Activar servicio local de OpenRC para autoejecutar stage2.sh al arrancar
 ln -s /etc/init.d/local "$OVL_TMP/etc/runlevels/default/local"
 
-# Empaquetar apkovl y adjuntarlo como capa cpio al final del initramfs
 tar -czf "${CPIO_TMP}/reinstall.apkovl.tar.gz" -C "$OVL_TMP" .
 (cd "$CPIO_TMP" && echo "reinstall.apkovl.tar.gz" | cpio -o -H newc --quiet | gzip -9) > "${WORK_DIR}/overlay.cpio.gz"
 cat "${WORK_DIR}/initramfs-orig" "${WORK_DIR}/overlay.cpio.gz" > "${WORK_DIR}/initramfs"
@@ -300,6 +318,16 @@ echo -e "${YELLOW}[4/4] Configurando arranque GRUB hacia la memoria RAM...${NC}"
 BOOT_PREFIX="/boot/reinstall"
 if findmnt -n /boot >/dev/null 2>&1; then
   BOOT_PREFIX="/reinstall"
+fi
+
+# Asegurar GRUB_DEFAULT=saved para que grub-reboot funcione en todos los proveedores
+if [[ -f /etc/default/grub ]]; then
+  cp /etc/default/grub /etc/default/grub.reinstall.bak
+  if grep -q '^GRUB_DEFAULT=' /etc/default/grub; then
+    sed -i 's/^GRUB_DEFAULT=.*/GRUB_DEFAULT=saved/' /etc/default/grub
+  else
+    echo 'GRUB_DEFAULT=saved' >> /etc/default/grub
+  fi
 fi
 
 cat > /etc/grub.d/40_reinstall <<EOF
@@ -342,6 +370,7 @@ echo -e "  Luego conéctate por SSH como ${BOLD}root${NC} con tu nueva contrase�
 echo ""
 echo -e "  Telegram : ${CYAN}${TELEGRAM_GROUP}${NC}"
 echo -e "  PayPal   : ${YELLOW}${PAYPAL_EMAIL}${NC}"
+echo -e "  GitHub   : ${BLUE}${GITHUB_REPO}${NC}"
 echo -e "${GREEN}${BOLD}================================================================${NC}"
 sleep 5
 reboot
