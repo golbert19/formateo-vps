@@ -1,6 +1,6 @@
-# Formateo VPS — Reinstalador Limpio (Ubuntu & Debian)
+# Formateo VPS — Reinstalador Limpio v3 (Ubuntu & Debian)
 
-Script en Bash para formatear y reinstalar cualquier VPS KVM (sin importar el sistema operativo actual) hacia una versión limpia usando **Cloud Images oficiales** y cambiando la contraseña `root` de forma automática.
+Script en Bash para formatear y reinstalar cualquier VPS KVM (sin importar el sistema operativo actual) hacia una versión limpia usando **Cloud Images oficiales**, con generación automática de llaves SSH, monitoreo SSH en vivo durante la instalación y cambio de contraseña `root`.
 
 ## Sistemas Operativos Disponibles
 
@@ -22,7 +22,7 @@ Ejecuta este comando como `root` (`sudo -i`):
 bash <(curl -sL https://raw.githubusercontent.com/golbert19/formateo-vps/main/reinstall.sh)
 ```
 
-> Si dejas la contraseña vacía al ejecutar el script, se asignará automáticamente la clave por defecto configurada en `reinstall.sh` (`VpsGratis2026!`).
+> Durante la reinstalación en RAM puedes conectarte por SSH (puerto 22) con tu nueva contraseña `root` y ejecutar `tail -f /tmp/reinstall.log` para ver el progreso en tiempo real.
 
 ---
 
